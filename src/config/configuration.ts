@@ -91,7 +91,7 @@ export default (): AppConfiguration => {
     jwt: {
       accessSecret: process.env.JWT_ACCESS_SECRET!,
       refreshSecret: process.env.JWT_REFRESH_SECRET!,
-      accessExpiresIn: process.env.ACCESS_TOKEN_EXPIRES_IN || '15m',
+      accessExpiresIn: process.env.ACCESS_TOKEN_EXPIRES_IN || '7d',
       refreshExpiresIn: process.env.REFRESH_TOKEN_EXPIRES_IN || '7d',
     },
     cookie: {

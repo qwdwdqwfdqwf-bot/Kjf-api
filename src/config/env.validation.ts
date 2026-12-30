@@ -23,12 +23,15 @@ export const envValidationSchema = Joi.object({
     .min(32)
     .disallow(Joi.ref('JWT_ACCESS_SECRET'))
     .required(),
-  ACCESS_TOKEN_EXPIRES_IN: Joi.string().default('15m'),
+  ACCESS_TOKEN_EXPIRES_IN: Joi.string().default('7d'),
   REFRESH_TOKEN_EXPIRES_IN: Joi.string().default('7d'),
 
   COOKIE_SECRET: Joi.string().min(32).required(),
   COOKIE_SECURE: Joi.boolean().default(false),
-  COOKIE_SAME_SITE: Joi.string().valid('strict', 'lax', 'none').default('lax'),
+  COOKIE_SAME_SITE: Joi.string()
+    .valid('strict', 'lax', 'none')
+    .optional()
+    .allow(''),
   COOKIE_DOMAIN: Joi.string().optional().allow(''),
 
   FRONTEND_URL: Joi.string().uri().required(),

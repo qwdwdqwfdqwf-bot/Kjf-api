@@ -26,7 +26,7 @@ export class AuthResponseDto {
   @ApiProperty({ description: 'JWT access token for Bearer authentication' })
   accessToken!: string;
 
-  @ApiProperty({ example: '15m' })
+  @ApiProperty({ example: '7d' })
   accessTokenExpiresIn!: string;
 }
 
