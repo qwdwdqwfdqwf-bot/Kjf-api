@@ -17,7 +17,7 @@ export class AddQardDisbursementAndRepayments1774800000000 implements MigrationI
         "qard_application_id" uuid NOT NULL REFERENCES "qard_applications"("id") ON DELETE CASCADE,
         "amount" numeric(14,2) NOT NULL,
         "payment_date" date NOT NULL,
-        "payment_account" varchar(120) NOT NULL DEFAULT '১০১০: নগদ ক্যাশ কাউন্টার (Cash)',
+        "payment_account" varchar(120) NOT NULL DEFAULT 'নগদ ক্যাশ কাউন্টার (Cash)',
         "reference_no" varchar(120),
         "notes" text,
         "received_by" varchar(160),

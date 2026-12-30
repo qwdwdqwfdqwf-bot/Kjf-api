@@ -40,7 +40,7 @@ import { QardApplication } from './entities/qard-application.entity';
 import { QardRepayment } from './entities/qard-repayment.entity';
 import { SiteSettings } from '../site-content/entities/site-content.entity';
 
-export const DEFAULT_CASH_ACCOUNT = '১০১০: নগদ ক্যাশ কাউন্টার (Cash)';
+export const DEFAULT_CASH_ACCOUNT = 'নগদ ক্যাশ কাউন্টার (Cash)';
 
 export class DisburseQardDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/)

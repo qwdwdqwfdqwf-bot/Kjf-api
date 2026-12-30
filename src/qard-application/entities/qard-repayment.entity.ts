@@ -32,7 +32,7 @@ export class QardRepayment {
     name: 'payment_account',
     type: 'varchar',
     length: 120,
-    default: '১০১০: নগদ ক্যাশ কাউন্টার (Cash)',
+    default: 'নগদ ক্যাশ কাউন্টার (Cash)',
   })
   paymentAccount!: string;
 
