@@ -1,12 +1,15 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
+  ArrayUnique,
+  IsArray,
   IsBoolean,
   IsEmail,
   IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUUID,
   Matches,
   Max,
   MaxLength,
@@ -192,13 +195,21 @@ export class UpdateAdvisorStatusDto {
   displayOrder?: number;
 }
 
+export class SetAdvisorOrderDto {
+  @ApiProperty({ type: [String] })
+  @IsArray()
+  @IsUUID('4', { each: true })
+  @ArrayUnique()
+  advisorIds!: string[];
+}
+
 export class AdvisorFeaturedQueryDto {
-  @ApiPropertyOptional({ default: 4, minimum: 1, maximum: 4 })
+  @ApiPropertyOptional({ default: 4, minimum: 1, maximum: 100 })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(4)
+  @Max(100)
   limit?: number = 4;
 }
 

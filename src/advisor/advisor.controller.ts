@@ -27,6 +27,7 @@ import {
   AdminAdvisorQueryDto,
   AdvisorFeaturedQueryDto,
   CreateAdvisorDto,
+  SetAdvisorOrderDto,
   UpdateAdvisorDto,
   UpdateAdvisorStatusDto,
 } from './dto/advisor.dto';
@@ -43,7 +44,7 @@ export class PublicAdvisorController {
   }
 
   @Get('featured')
-  @ApiOperation({ summary: 'List featured advisors for homepage (max 4)' })
+  @ApiOperation({ summary: 'List featured advisors for homepage (max 100)' })
   async findPublicFeatured(@Query() query: AdvisorFeaturedQueryDto) {
     const data = await this.advisorService.findPublicFeatured(query.limit);
     return {
@@ -99,6 +100,20 @@ export class AdminAdvisorController {
     return {
       message: 'Advisor retrieved successfully',
       data,
+    };
+  }
+
+  @Patch('order')
+  @ApiOperation({ summary: 'Update display serial order for advisors' })
+  async setOrder(
+    @Body() dto: SetAdvisorOrderDto,
+    @CurrentAdmin() admin: AuthenticatedAdminContext,
+    @RequestMeta() meta: RequestMetadata,
+  ) {
+    await this.advisorService.setOrder(dto.advisorIds, admin.id, meta);
+    return {
+      message: 'Advisor order updated successfully',
+      data: null,
     };
   }
 

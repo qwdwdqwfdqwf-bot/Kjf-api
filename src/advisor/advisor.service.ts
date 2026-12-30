@@ -68,7 +68,7 @@ export class AdvisorService {
   }
 
   async findPublicFeatured(limit = 4): Promise<PublicAdvisorResponseDto[]> {
-    const cappedLimit = Math.min(Math.max(limit, 1), 4);
+    const cappedLimit = Math.min(Math.max(limit, 1), 100);
     const items = await this.advisorRepo.find({
       where: {
         isActive: true,
@@ -283,6 +283,49 @@ export class AdvisorService {
     meta: RequestMetadata,
   ): Promise<AdminAdvisorResponseDto> {
     return this.update(id, dto, adminId, meta);
+  }
+
+  async setOrder(
+    advisorIds: string[],
+    adminId: string,
+    meta: RequestMetadata,
+  ): Promise<void> {
+    const existing = await this.advisorRepo.find({
+      order: { displayOrder: 'ASC', createdAt: 'ASC' },
+    });
+    const existingIds = new Set(existing.map((advisor) => advisor.id));
+    if (advisorIds.some((id) => !existingIds.has(id))) {
+      throw new NotFoundException('Selected advisors must exist');
+    }
+
+    const selectedSet = new Set(advisorIds);
+    const orderedIds = [
+      ...advisorIds,
+      ...existing
+        .filter((advisor) => !selectedSet.has(advisor.id))
+        .map((advisor) => advisor.id),
+    ];
+
+    await this.advisorRepo.manager.transaction(async (manager) => {
+      for (const [index, id] of orderedIds.entries()) {
+        await manager.update(Advisor, id, { displayOrder: index + 1 });
+      }
+    });
+
+    await this.auditLogService.record({
+      adminUserId: adminId,
+      action: 'ADVISOR_ORDER_UPDATED',
+      resourceType: 'Advisor',
+      status: 'SUCCESS',
+      httpMethod: meta.httpMethod,
+      endpoint: meta.endpoint,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      requestId: meta.requestId,
+      metadata: { count: orderedIds.length },
+    });
+
+    this.realtimeGateway.emitPublicContentUpdated('advisors', {});
   }
 
   async remove(
