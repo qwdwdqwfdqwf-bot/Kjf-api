@@ -261,6 +261,11 @@ export class FinancialReportService {
         "This financial entry is managed by its Qard application.",
       );
     }
+    if (existing.reference === "DNR-TOTAL") {
+      throw new BadRequestException(
+        "This financial entry is automatically managed from the donors list.",
+      );
+    }
     Object.assign(existing, dto);
     return this.repo.save(existing);
   }
@@ -271,6 +276,11 @@ export class FinancialReportService {
     if (existing.sourceQardApplicationId && existing.type !== "expense") {
       throw new BadRequestException(
         "Only linked Qard expense entries can be deleted from the financial report.",
+      );
+    }
+    if (existing.reference === "DNR-TOTAL") {
+      throw new BadRequestException(
+        "This financial entry is automatically managed from the donors list.",
       );
     }
     await this.repo.remove(existing);
