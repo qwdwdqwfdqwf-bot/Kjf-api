@@ -495,7 +495,13 @@ export class DonationService {
     const entryRepo = manager.getRepository(FinancialEntry);
     const refCode = `DON-${donation.id.slice(0, 8).toUpperCase()}`;
     const existing = await entryRepo.findOne({ where: { reference: refCode } });
-    if (existing) return;
+    if (existing) {
+      if (existing.homepageCard !== 'disaster-relief') {
+        existing.homepageCard = 'disaster-relief';
+        await entryRepo.save(existing);
+      }
+      return;
+    }
 
     const donorLabel = donation.donorName?.trim() || 'সম্মানিত দাতা';
     const fundTitle = donation.fund?.title || 'সাধারণ অনুদান তহবিল';
@@ -510,6 +516,7 @@ export class DonationService {
       title: `${fundTitle} — ${donorLabel}`,
       amount: formatMoney(donation.amount),
       fundName: fundTitle,
+      homepageCard: 'disaster-relief',
       reference: refCode,
       isPublished: true,
     });
