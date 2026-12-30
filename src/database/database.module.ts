@@ -20,6 +20,7 @@ import { Notice } from '../notice/entities/notice.entity';
 import { PaymentMethod } from '../payment-method/entities/payment-method.entity';
 import { PartnerOrganization } from '../partner-organization/entities/partner-organization.entity';
 import { QardApplication } from '../qard-application/entities/qard-application.entity';
+import { QardRepayment } from '../qard-application/entities/qard-repayment.entity';
 import { QardBeneficiary } from '../qard-beneficiary/entities/qard-beneficiary.entity';
 import {
   ContactMessage,
@@ -45,6 +46,7 @@ export const ALL_ENTITIES = [
   Donor,
   FinancialEntry,
   QardApplication,
+  QardRepayment,
   QardBeneficiary,
   PartnerOrganization,
   SiteSettings,

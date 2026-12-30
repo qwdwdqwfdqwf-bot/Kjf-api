@@ -71,6 +71,15 @@ export class QardApplication {
   @Column({ name: 'disbursement_date', type: 'date', nullable: true })
   disbursementDate!: string | null;
 
+  @Column({ name: 'disbursed_amount', type: 'numeric', precision: 14, scale: 2, nullable: true })
+  disbursedAmount!: string | null;
+
+  @Column({ name: 'disbursement_account', type: 'varchar', length: 120, nullable: true })
+  disbursementAccount!: string | null;
+
+  @Column({ name: 'disbursement_reference', type: 'varchar', length: 120, nullable: true })
+  disbursementReference!: string | null;
+
   @Column({ name: 'nominee_name', type: 'varchar', length: 160 })
   nomineeName!: string;
 

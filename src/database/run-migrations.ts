@@ -4,8 +4,9 @@ const MIGRATION_LOCK_NAMESPACE = 2187;
 const MIGRATION_LOCK_KEY = 3900;
 
 async function runPendingMigrations(): Promise<void> {
-  if (!process.env.DIRECT_URL) {
-    throw new Error('DIRECT_URL must be set to run production database migrations.');
+  const connectionUrl = process.env.DIRECT_URL || process.env.DATABASE_URL;
+  if (!connectionUrl) {
+    throw new Error('DIRECT_URL or DATABASE_URL must be set to run production database migrations.');
   }
 
   await dataSource.initialize();

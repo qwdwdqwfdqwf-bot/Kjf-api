@@ -29,7 +29,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, In, Repository } from 'typeorm';
 import { FinancialEntry } from '../financial-report/entities/financial-entry.entity';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -37,7 +37,62 @@ import { AdminRole } from '../common/constants/roles.constant';
 import { Roles } from '../common/decorators/roles.decorator';
 import { SkipCsrf } from '../common/decorators/skip-csrf.decorator';
 import { QardApplication } from './entities/qard-application.entity';
+import { QardRepayment } from './entities/qard-repayment.entity';
 import { SiteSettings } from '../site-content/entities/site-content.entity';
+
+export const DEFAULT_CASH_ACCOUNT = '১০১০: নগদ ক্যাশ কাউন্টার (Cash)';
+
+export class DisburseQardDto {
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  disbursementDate!: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  disbursedAmount?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  disbursementReference?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  adminNotes?: string | null;
+}
+
+export class CreateQardRepaymentDto {
+  @Transform(({ value }) => Number(String(value ?? '').replace(/,/g, '').trim()))
+  @IsNumber()
+  @Min(0.01)
+  amount!: number;
+
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  paymentDate!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  referenceNo?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  notes?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  receivedBy?: string | null;
+}
+
+export type AdminQardApplicationResponse = QardApplication & {
+  totalRepaid: string;
+  remainingBalance: string;
+  repaymentCount: number;
+};
 
 export class CreateQardApplicationDto {
   @IsString() @IsNotEmpty() @MaxLength(160) applicantName!: string;
@@ -102,13 +157,46 @@ export class QardApplicationService {
   constructor(
     @InjectRepository(QardApplication)
     private readonly repo: Repository<QardApplication>,
+    @InjectRepository(QardRepayment)
+    private readonly repaymentRepo: Repository<QardRepayment>,
     private readonly dataSource: DataSource,
     @InjectRepository(SiteSettings)
     private readonly settingsRepo: Repository<SiteSettings>,
   ) {}
 
-  findAllAdmin(): Promise<QardApplication[]> {
-    return this.repo.find({ order: { createdAt: 'DESC' } });
+  private async enrichApplications(
+    apps: QardApplication[],
+  ): Promise<AdminQardApplicationResponse[]> {
+    if (apps.length === 0) return [];
+    const ids = apps.map((a) => a.id);
+    const repayments = await this.repaymentRepo.find({
+      where: { qardApplicationId: In(ids) },
+    });
+    const totals = new Map<string, { sum: number; count: number }>();
+    for (const r of repayments) {
+      const prev = totals.get(r.qardApplicationId) ?? { sum: 0, count: 0 };
+      prev.sum += Number(r.amount) || 0;
+      prev.count += 1;
+      totals.set(r.qardApplicationId, prev);
+    }
+    return apps.map((app) => {
+      const t = totals.get(app.id) ?? { sum: 0, count: 0 };
+      const principal = Number(app.disbursedAmount ?? app.approvedLoanAmount ?? 0);
+      const isDisbursedOrDone =
+        app.applicationStatus === 'disbursed' || app.applicationStatus === 'completed';
+      const remaining = isDisbursedOrDone ? Math.max(0, principal - t.sum) : 0;
+      return {
+        ...app,
+        totalRepaid: t.sum.toFixed(2),
+        remainingBalance: remaining.toFixed(2),
+        repaymentCount: t.count,
+      };
+    });
+  }
+
+  async findAllAdmin(): Promise<AdminQardApplicationResponse[]> {
+    const apps = await this.repo.find({ order: { createdAt: 'DESC' } });
+    return this.enrichApplications(apps);
   }
 
   async create(dto: CreateQardApplicationDto): Promise<QardApplication> {
@@ -256,21 +344,28 @@ export class QardApplicationService {
             'Enter a positive approved loan amount before approving this application.',
           );
         }
-        const financialEntry = linkedEntry ?? entries.create();
-        Object.assign(financialEntry, {
-          date: saved.disbursementDate ?? saved.approvalDate ?? saved.applicationDate,
-          type: 'expense' as const,
-          category: 'কর্জে হাসানা ঋণ বিতরণ',
-          title: 'অনুমোদিত কর্জে হাসানা ঋণ বিতরণ',
-          amount: String(saved.approvedLoanAmount),
-          fundName: 'কর্জে হাসানা তহবিল',
-          homepageCard: 'qard-loan' as const,
-          beneficiaryCount: 1,
-          sourceQardApplicationId: saved.id,
-          reference: saved.applicationNumber,
-          isPublished: true,
-        });
-        await entries.save(financialEntry);
+        // Only post to the financial ledger once disbursed (or if an entry already exists).
+        if (
+          saved.applicationStatus === 'disbursed' ||
+          saved.applicationStatus === 'completed' ||
+          linkedEntry
+        ) {
+          const financialEntry = linkedEntry ?? entries.create();
+          Object.assign(financialEntry, {
+            date: saved.disbursementDate ?? saved.approvalDate ?? saved.applicationDate,
+            type: 'expense' as const,
+            category: 'কর্জে হাসানা ঋণ বিতরণ',
+            title: `কর্জে হাসানা ঋণ বিতরণ — ${saved.applicantName}`,
+            amount: String(saved.disbursedAmount ?? saved.approvedLoanAmount),
+            fundName: 'কর্জে হাসানা তহবিল',
+            homepageCard: 'qard-loan' as const,
+            beneficiaryCount: 1,
+            sourceQardApplicationId: saved.id,
+            reference: saved.applicationNumber,
+            isPublished: true,
+          });
+          await entries.save(financialEntry);
+        }
       } else if (linkedEntry) {
         await entries.remove(linkedEntry);
       }
@@ -278,10 +373,216 @@ export class QardApplicationService {
     });
   }
 
-  async remove(id: string): Promise<void> {
+  async disburse(
+    id: string,
+    dto: DisburseQardDto,
+  ): Promise<AdminQardApplicationResponse> {
+    const saved = await this.dataSource.transaction(async (manager) => {
+      const applications = manager.getRepository(QardApplication);
+      const entries = manager.getRepository(FinancialEntry);
+      const existing = await applications.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!existing) throw new NotFoundException('Qard application not found');
+      if (existing.status === 'REJECTED') {
+        throw new BadRequestException('Rejected applications cannot be disbursed.');
+      }
+
+      const amount = Number(dto.disbursedAmount ?? existing.approvedLoanAmount ?? 0);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        throw new BadRequestException('Enter a positive loan amount before disbursement.');
+      }
+
+      existing.status = 'APPROVED';
+      existing.applicationStatus = 'disbursed';
+      existing.approvedLoanAmount = existing.approvedLoanAmount ?? amount.toFixed(2);
+      existing.disbursedAmount = amount.toFixed(2);
+      existing.disbursementDate = dto.disbursementDate;
+      existing.disbursementAccount = DEFAULT_CASH_ACCOUNT;
+      existing.disbursementReference = dto.disbursementReference?.trim() || null;
+      if (dto.adminNotes !== undefined) {
+        existing.adminNotes = dto.adminNotes?.trim() || null;
+      }
+
+      const updated = await applications.save(existing);
+
+      const linkedEntry = await entries.findOne({
+        where: { sourceQardApplicationId: updated.id },
+      });
+      const financialEntry = linkedEntry ?? entries.create();
+      Object.assign(financialEntry, {
+        date: updated.disbursementDate ?? updated.approvalDate ?? updated.applicationDate,
+        type: 'expense' as const,
+        category: 'কর্জে হাসানা ঋণ বিতরণ',
+        title: `কর্জে হাসানা ঋণ বিতরণ — ${updated.applicantName}`,
+        amount: amount.toFixed(2),
+        fundName: 'কর্জে হাসানা তহবিল',
+        homepageCard: 'qard-loan' as const,
+        beneficiaryCount: 1,
+        sourceQardApplicationId: updated.id,
+        reference: updated.disbursementReference || updated.applicationNumber,
+        isPublished: true,
+      });
+      await entries.save(financialEntry);
+
+      return updated;
+    });
+
+    const [enriched] = await this.enrichApplications([saved]);
+    return enriched;
+  }
+
+  async getRepayments(id: string): Promise<QardRepayment[]> {
     const existing = await this.repo.findOne({ where: { id } });
     if (!existing) throw new NotFoundException('Qard application not found');
-    await this.repo.remove(existing);
+    return this.repaymentRepo.find({
+      where: { qardApplicationId: id },
+      order: { paymentDate: 'DESC', createdAt: 'DESC' },
+    });
+  }
+
+  async addRepayment(
+    id: string,
+    dto: CreateQardRepaymentDto,
+  ): Promise<{ repayment: QardRepayment; application: AdminQardApplicationResponse }> {
+    const result = await this.dataSource.transaction(async (manager) => {
+      const applications = manager.getRepository(QardApplication);
+      const repayments = manager.getRepository(QardRepayment);
+      const entries = manager.getRepository(FinancialEntry);
+
+      const existing = await applications.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!existing) throw new NotFoundException('Qard application not found');
+      if (
+        existing.applicationStatus !== 'disbursed' &&
+        existing.applicationStatus !== 'completed'
+      ) {
+        throw new BadRequestException(
+          'Disburse the loan before collecting installments.',
+        );
+      }
+
+      const principal = Number(existing.disbursedAmount ?? existing.approvedLoanAmount ?? 0);
+      const pastRepayments = await repayments.find({ where: { qardApplicationId: id } });
+      const alreadyPaid = pastRepayments.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+      const remainingBefore = Math.max(0, principal - alreadyPaid);
+
+      const payAmount = Number(dto.amount);
+      if (!Number.isFinite(payAmount) || payAmount <= 0) {
+        throw new BadRequestException('Installment amount must be greater than zero.');
+      }
+      if (payAmount > remainingBefore + 0.01) {
+        throw new BadRequestException(
+          `Installment amount exceeds remaining balance (${remainingBefore.toFixed(2)}).`,
+        );
+      }
+
+      const refNo =
+        dto.referenceNo?.trim() ||
+        `KST-${existing.referenceCode}-${pastRepayments.length + 1}`;
+
+      const incomeEntry = entries.create({
+        date: dto.paymentDate,
+        type: 'income',
+        category: 'কর্জে হাসানা ফেরত (কিস্তি)',
+        title: `কিস্তি আদায় — ${existing.applicantName}`,
+        amount: payAmount.toFixed(2),
+        fundName: 'কর্জে হাসানা তহবিল',
+        homepageCard: 'qard-loan',
+        beneficiaryCount: 0,
+        reference: refNo,
+        isPublished: true,
+      });
+      const savedEntry = await entries.save(incomeEntry);
+
+      const repayment = repayments.create({
+        qardApplicationId: id,
+        amount: payAmount.toFixed(2),
+        paymentDate: dto.paymentDate,
+        paymentAccount: DEFAULT_CASH_ACCOUNT,
+        referenceNo: refNo,
+        notes: dto.notes?.trim() || null,
+        receivedBy: dto.receivedBy?.trim() || null,
+        financialEntryId: savedEntry.id,
+      });
+      const savedRepayment = await repayments.save(repayment);
+
+      const newRemaining = Math.max(0, principal - (alreadyPaid + payAmount));
+      existing.applicationStatus = newRemaining <= 0.01 ? 'completed' : 'disbursed';
+      const updatedApp = await applications.save(existing);
+
+      return { savedRepayment, updatedApp };
+    });
+
+    const [enriched] = await this.enrichApplications([result.updatedApp]);
+    return { repayment: result.savedRepayment, application: enriched };
+  }
+
+  async removeRepayment(
+    id: string,
+    repaymentId: string,
+  ): Promise<AdminQardApplicationResponse> {
+    const updatedApp = await this.dataSource.transaction(async (manager) => {
+      const applications = manager.getRepository(QardApplication);
+      const repayments = manager.getRepository(QardRepayment);
+      const entries = manager.getRepository(FinancialEntry);
+
+      const existing = await applications.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!existing) throw new NotFoundException('Qard application not found');
+
+      const repayment = await repayments.findOne({
+        where: { id: repaymentId, qardApplicationId: id },
+      });
+      if (!repayment) throw new NotFoundException('Repayment entry not found');
+
+      if (repayment.financialEntryId) {
+        const linked = await entries.findOne({ where: { id: repayment.financialEntryId } });
+        if (linked) await entries.remove(linked);
+      }
+      await repayments.remove(repayment);
+
+      const principal = Number(existing.disbursedAmount ?? existing.approvedLoanAmount ?? 0);
+      const remainingRows = await repayments.find({ where: { qardApplicationId: id } });
+      const totalPaid = remainingRows.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+      existing.applicationStatus =
+        principal > 0 && principal - totalPaid <= 0.01 ? 'completed' : 'disbursed';
+      return applications.save(existing);
+    });
+
+    const [enriched] = await this.enrichApplications([updatedApp]);
+    return enriched;
+  }
+
+  async remove(id: string): Promise<void> {
+    await this.dataSource.transaction(async (manager) => {
+      const applications = manager.getRepository(QardApplication);
+      const repayments = manager.getRepository(QardRepayment);
+      const entries = manager.getRepository(FinancialEntry);
+
+      const existing = await applications.findOne({ where: { id } });
+      if (!existing) throw new NotFoundException('Qard application not found');
+
+      const linkedExpense = await entries.findOne({
+        where: { sourceQardApplicationId: id },
+      });
+      if (linkedExpense) await entries.remove(linkedExpense);
+
+      const pastRepayments = await repayments.find({ where: { qardApplicationId: id } });
+      const repaymentEntryIds = pastRepayments
+        .map((r) => r.financialEntryId)
+        .filter((entryId): entryId is string => Boolean(entryId));
+      if (repaymentEntryIds.length > 0) {
+        await entries.delete({ id: In(repaymentEntryIds) });
+      }
+
+      await applications.remove(existing);
+    });
   }
 }
 
@@ -335,6 +636,44 @@ export class AdminQardApplicationController {
     };
   }
 
+  @Post(':id/disburse')
+  async disburse(@Param('id', ParseUUIDPipe) id: string, @Body() dto: DisburseQardDto) {
+    return {
+      message: 'Loan disbursed and posted to ledger successfully',
+      data: await this.service.disburse(id, dto),
+    };
+  }
+
+  @Get(':id/repayments')
+  async getRepayments(@Param('id', ParseUUIDPipe) id: string) {
+    return {
+      message: 'Repayments retrieved successfully',
+      data: await this.service.getRepayments(id),
+    };
+  }
+
+  @Post(':id/repayments')
+  async addRepayment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateQardRepaymentDto,
+  ) {
+    return {
+      message: 'Installment collected successfully',
+      data: await this.service.addRepayment(id, dto),
+    };
+  }
+
+  @Delete(':id/repayments/:repaymentId')
+  async removeRepayment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('repaymentId', ParseUUIDPipe) repaymentId: string,
+  ) {
+    return {
+      message: 'Repayment deleted successfully',
+      data: await this.service.removeRepayment(id, repaymentId),
+    };
+  }
+
   @Delete(':id')
   async remove(@Param('id', ParseUUIDPipe) id: string) {
     await this.service.remove(id);
@@ -346,7 +685,7 @@ export class AdminQardApplicationController {
 }
 
 @Module({
-  imports: [TypeOrmModule.forFeature([QardApplication, FinancialEntry, SiteSettings])],
+  imports: [TypeOrmModule.forFeature([QardApplication, QardRepayment, FinancialEntry, SiteSettings])],
   controllers: [PublicQardApplicationController, AdminQardApplicationController],
   providers: [QardApplicationService],
 })
