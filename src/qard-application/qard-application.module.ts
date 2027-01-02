@@ -131,6 +131,29 @@ export class CreateQardApplicationDto {
   @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) signatureDate?: string | null;
 }
 
+export class CreateAdminQardApplicationDto extends CreateQardApplicationDto {
+  @IsOptional()
+  @IsIn(['pending', 'under_review', 'approved'])
+  initialStatus?: 'pending' | 'under_review' | 'approved';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  approvedLoanAmount?: number | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  monthlyInstallment?: number | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  adminNotes?: string | null;
+}
+
 export class UpdateQardStatusDto {
   @IsOptional() @IsIn(['PENDING', 'APPROVED', 'REJECTED']) status?: 'PENDING' | 'APPROVED' | 'REJECTED';
   @IsOptional() @IsIn(['pending', 'under_review', 'approved', 'rejected', 'disbursed', 'completed']) applicationStatus?: 'pending' | 'under_review' | 'approved' | 'rejected' | 'disbursed' | 'completed';
@@ -269,6 +292,33 @@ export class QardApplicationService {
       status: 'PENDING',
     });
     return this.repo.save(entity);
+  }
+
+  async createAdmin(dto: CreateAdminQardApplicationDto): Promise<AdminQardApplicationResponse> {
+    const created = await this.create(dto);
+    const initial = dto.initialStatus ?? 'pending';
+    if (initial === 'approved') {
+      const approvedAmt = Number(dto.approvedLoanAmount ?? dto.requestedLoanAmount);
+      if (!Number.isFinite(approvedAmt) || approvedAmt <= 0) {
+        throw new BadRequestException('Enter a positive approved loan amount.');
+      }
+      created.status = 'APPROVED';
+      created.applicationStatus = 'approved';
+      created.approvedLoanAmount = approvedAmt.toFixed(2);
+      created.approvalDate = new Date().toISOString().slice(0, 10);
+    } else if (initial === 'under_review') {
+      created.status = 'PENDING';
+      created.applicationStatus = 'under_review';
+    }
+    if (dto.monthlyInstallment != null) {
+      created.monthlyInstallment = String(dto.monthlyInstallment);
+    }
+    if (dto.adminNotes !== undefined) {
+      created.adminNotes = dto.adminNotes?.trim() || null;
+    }
+    const saved = await this.repo.save(created);
+    const [enriched] = await this.enrichApplications([saved]);
+    return enriched;
   }
 
   async trackByCode(code: string) {
@@ -431,6 +481,33 @@ export class QardApplicationService {
 
     const [enriched] = await this.enrichApplications([saved]);
     return enriched;
+  }
+
+  async getAllRepayments() {
+    const rows = await this.repaymentRepo.find({
+      relations: { qardApplication: true },
+      order: { paymentDate: 'DESC', createdAt: 'DESC' },
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      qardApplicationId: r.qardApplicationId,
+      amount: r.amount,
+      paymentDate: r.paymentDate,
+      paymentAccount: r.paymentAccount,
+      referenceNo: r.referenceNo,
+      notes: r.notes,
+      receivedBy: r.receivedBy,
+      financialEntryId: r.financialEntryId,
+      createdAt: r.createdAt,
+      applicantName: r.qardApplication?.applicantName ?? '—',
+      applicantPhone: r.qardApplication?.applicantPhone ?? '—',
+      referenceCode: r.qardApplication?.referenceCode ?? '—',
+      applicationNumber: r.qardApplication?.applicationNumber ?? '—',
+      applicationStatus: r.qardApplication?.applicationStatus ?? 'disbursed',
+      principalAmount: String(
+        r.qardApplication?.disbursedAmount ?? r.qardApplication?.approvedLoanAmount ?? '0',
+      ),
+    }));
   }
 
   async getRepayments(id: string): Promise<QardRepayment[]> {
@@ -628,6 +705,14 @@ export class AdminQardApplicationController {
     };
   }
 
+  @Post()
+  async createAdmin(@Body() dto: CreateAdminQardApplicationDto) {
+    return {
+      message: 'Qard application created successfully',
+      data: await this.service.createAdmin(dto),
+    };
+  }
+
   @Patch(':id/status')
   async updateStatus(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateQardStatusDto) {
     return {
@@ -641,6 +726,14 @@ export class AdminQardApplicationController {
     return {
       message: 'Loan disbursed and posted to ledger successfully',
       data: await this.service.disburse(id, dto),
+    };
+  }
+
+  @Get('repayments/all')
+  async getAllRepayments() {
+    return {
+      message: 'All repayments retrieved successfully',
+      data: await this.service.getAllRepayments(),
     };
   }
 
